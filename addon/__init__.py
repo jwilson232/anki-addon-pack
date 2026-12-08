@@ -1,7 +1,16 @@
 from aqt import mw
 from aqt.addons import DownloadError, InstallError, download_addons
-from aqt.qt import QAction, QInputDialog, qconnect
-from aqt.utils import showInfo, showWarning
+from aqt.qt import (
+    QAction,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QInputDialog,
+    QMenu,
+    QVBoxLayout,
+    qconnect,
+)
+from aqt.utils import showInfo, showWarning, tooltip
 
 
 def _parse_ids(text):
@@ -53,6 +62,68 @@ def _install_from_pasted_ids():
     download_addons(parent=mw, mgr=mw.addonManager, ids=ids, on_done=_on_done)
 
 
-_action = QAction("Addon Pack: ID List Install", mw)
-qconnect(_action.triggered, _install_from_pasted_ids)
-mw.form.menuTools.addAction(_action)
+def _installed_ankiweb_addons():
+    addons = []
+    for meta in mw.addonManager.all_addon_meta():
+        if meta.dir_name.isdigit():
+            addons.append((int(meta.dir_name), meta.human_name()))
+    addons.sort(key=lambda pair: pair[1].lower())
+    return addons
+
+
+def _copy_installed_ids():
+    addons = _installed_ankiweb_addons()
+    if not addons:
+        showInfo("No AnkiWeb add-ons installed.")
+        return
+
+    dialog = QDialog(mw)
+    dialog.setWindowTitle("Addon Pack")
+    layout = QVBoxLayout(dialog)
+
+    select_all = QCheckBox("Select all")
+    select_all.setChecked(True)
+    layout.addWidget(select_all)
+
+    checkboxes = []
+    for id_, name in addons:
+        checkbox = QCheckBox(f"{name} ({id_})")
+        checkbox.setChecked(True)
+        layout.addWidget(checkbox)
+        checkboxes.append((checkbox, id_))
+
+    def _set_all(checked):
+        for checkbox, _id in checkboxes:
+            checkbox.setChecked(checked)
+
+    qconnect(select_all.toggled, _set_all)
+
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
+    qconnect(buttons.accepted, dialog.accept)
+    qconnect(buttons.rejected, dialog.reject)
+    layout.addWidget(buttons)
+
+    if not dialog.exec():
+        return
+
+    selected_ids = [id_ for checkbox, id_ in checkboxes if checkbox.isChecked()]
+    if not selected_ids:
+        showInfo("Nothing selected.")
+        return
+
+    mw.app.clipboard().setText(", ".join(str(id_) for id_ in selected_ids))
+    tooltip(f"Copied {len(selected_ids)} add on id(s) to clipboard.")
+
+
+_menu = QMenu("Addon Pack", mw)
+mw.form.menuTools.addMenu(_menu)
+
+_copy_action = QAction("Copy Installed IDs", mw)
+qconnect(_copy_action.triggered, _copy_installed_ids)
+_menu.addAction(_copy_action)
+
+_install_action = QAction("Install from IDs", mw)
+qconnect(_install_action.triggered, _install_from_pasted_ids)
+_menu.addAction(_install_action)
