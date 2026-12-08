@@ -1,0 +1,7 @@
+{
+    "package": "anki-addon-pack",
+    "name": "Addon Pack",
+    "conflicts": [],
+    "min_point_version": 0,
+    "max_point_version": 0
+}
