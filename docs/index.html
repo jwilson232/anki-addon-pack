@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Addon Pack</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font-family: system-ui, sans-serif;
+    max-width: 640px;
+    margin: 2rem auto;
+    padding: 0 1rem;
+    line-height: 1.5;
+  }
+  h1 { font-size: 1.25rem; }
+  ul { list-style: none; padding: 0; }
+  li {
+    padding: 0.6rem 0;
+    border-bottom: 1px solid light-dark(#ddd, #333);
+  }
+  a { color: inherit; }
+  .meta { opacity: 0.7; font-size: 0.9rem; }
+  #error { color: #c0392b; }
+</style>
+</head>
+<body>
+<h1><a href="./">Addon Pack</a></h1>
+
+<div id="content"></div>
+
+<script>
+const API_BASE = "https://anki-addon-pack.joe-wilson-1771.workers.dev";
+
+const params = new URLSearchParams(location.search);
+const content = document.getElementById("content");
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function packListItems(packs) {
+  return packs.map((p) => `
+    <li>
+      <a href="?code=${encodeURIComponent(p.code)}">${escapeHtml(p.pack_name)}</a>
+      <div class="meta">
+        ${p.addon_count} add-on${p.addon_count === 1 ? "" : "s"}
+        &middot; ${new Date(p.created_at).toLocaleDateString()}
+      </div>
+    </li>
+  `).join("");
+}
+
+async function showPack(code) {
+  content.textContent = "Loading…";
+  try {
+    const resp = await fetch(`${API_BASE}/packs/${encodeURIComponent(code)}`);
+    if (!resp.ok) {
+      content.innerHTML = `<p id="error">Pack not found.</p>`;
+      return;
+    }
+    const pack = await resp.json();
+    const addons = pack.addons.map((a) => `
+      <li>
+        <a href="https://ankiweb.net/shared/info/${a.id}" target="_blank" rel="noopener">
+          ${escapeHtml(a.name)}
+        </a>
+        <span class="meta">(${a.id})</span>
+      </li>
+    `).join("");
+    content.innerHTML = `
+      <h2>${escapeHtml(pack.pack_name)}</h2>
+      <p class="meta">
+        ${new Date(pack.created_at).toLocaleDateString()}
+        &middot; code <code>${escapeHtml(pack.code)}</code>
+      </p>
+      <ul>${addons}</ul>
+    `;
+  } catch {
+    content.innerHTML = `<p id="error">Failed to load pack.</p>`;
+  }
+}
+
+async function showAllPacks() {
+  content.textContent = "Loading…";
+  try {
+    const resp = await fetch(`${API_BASE}/packs`);
+    const data = await resp.json();
+    if (!data.packs.length) {
+      content.innerHTML = `<p>No packs yet.</p>`;
+      return;
+    }
+    content.innerHTML = `<h2>All packs</h2><ul>${packListItems(data.packs)}</ul>`;
+  } catch {
+    content.innerHTML = `<p id="error">Failed to load packs.</p>`;
+  }
+}
+
+const code = params.get("code");
+if (code) {
+  showPack(code);
+} else {
+  showAllPacks();
+}
+</script>
+</body>
+</html>
