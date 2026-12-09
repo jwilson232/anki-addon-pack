@@ -1,8 +1,10 @@
 import base64
+import html
 import json
 import os
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 from aqt import mw
 from aqt.addons import DownloadError, InstallError, download_addons
@@ -16,9 +18,32 @@ from aqt.qt import (
     QVBoxLayout,
     qconnect,
 )
-from aqt.utils import askUser, showInfo, showWarning, tooltip
+from aqt.utils import askUser, showInfo, showText, showWarning, tooltip
 
 _ENV_PATH = os.path.join(os.path.dirname(__file__), ".env")
+_HISTORY_PATH = os.path.join(os.path.dirname(__file__), "pack_history.json")
+
+
+def _load_history():
+    try:
+        with open(_HISTORY_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _record_history(code, pack_name, action):
+    history = _load_history()
+    history.append(
+        {
+            "code": code,
+            "pack_name": pack_name,
+            "action": action,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    with open(_HISTORY_PATH, "w", encoding="utf-8") as f:
+        json.dump(history, f, indent=2)
 
 
 def _read_env():
@@ -46,6 +71,10 @@ def _backend_url():
         return base64.b64decode(encoded).decode("utf-8").strip().rstrip("/")
     except (ValueError, UnicodeDecodeError):
         return ""
+
+
+def _website_url():
+    return _read_env().get("WEBSITE_URL", "").strip().rstrip("/")
 
 
 def _parse_ids(text):
@@ -115,13 +144,11 @@ def _confirm_and_install_pack(pack):
         return
 
     names = "\n".join(f"- {addon['name']} ({addon['id']})" for addon in addons)
-    message = (
-        f"Install pack \"{pack.get('pack_name', '')}\" "
-        f"by {pack.get('username', '')}?\n\nThis will install:\n{names}"
-    )
+    message = f"Install pack \"{pack.get('pack_name', '')}\"?\n\nThis will install:\n{names}"
     if not askUser(message, parent=mw, title="Addon Pack"):
         return
 
+    _record_history(pack.get("code", ""), pack.get("pack_name", ""), "installed")
     ids = [addon["id"] for addon in addons]
     download_addons(parent=mw, mgr=mw.addonManager, ids=ids, on_done=_on_done)
 
@@ -210,6 +237,29 @@ def _copy_installed_ids():
     tooltip(f"Copied {len(selected_ids)} add on id(s) to clipboard.")
 
 
+def _show_history():
+    history = _load_history()
+    if not history:
+        showInfo("No pack history yet.")
+        return
+
+    website_url = _website_url()
+    rows = []
+    for entry in reversed(history):
+        when = entry.get("timestamp", "")[:10]
+        action = html.escape(entry.get("action", "?"))
+        code = entry.get("code", "")
+        name = html.escape(entry.get("pack_name", ""))
+        if website_url and code:
+            code_html = f'<a href="{website_url}?code={html.escape(code)}">{html.escape(code)}</a>'
+        else:
+            code_html = html.escape(code)
+        rows.append(f"<tr><td>{when}</td><td>{action}</td><td>{code_html}</td><td>{name}</td></tr>")
+
+    body = "<table cellspacing=6>" + "".join(rows) + "</table>"
+    showText(body, type="html", title="Addon Pack: History")
+
+
 _menu = QMenu("Addon Pack", mw)
 mw.form.menuTools.addMenu(_menu)
 
@@ -224,3 +274,7 @@ _menu.addAction(_install_action)
 _install_code_action = QAction("Install from Pack Code", mw)
 qconnect(_install_code_action.triggered, _install_from_remote_code)
 _menu.addAction(_install_code_action)
+
+_history_action = QAction("View Pack History", mw)
+qconnect(_history_action.triggered, _show_history)
+_menu.addAction(_history_action)

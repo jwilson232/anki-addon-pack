@@ -1,5 +1,6 @@
 add-on-ids
 .env
+addon/pack_history.json
 .DS_Store
 __pycache__/
 *.ankiaddon
