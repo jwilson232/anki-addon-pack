@@ -1,0 +1,188 @@
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // no 0/O/1/I/L
+const CODE_LENGTH = 10;
+const REQUIRED_USER_AGENT = "anki-addon-pack";
+const MAX_ADDONS = 300;
+const MAX_NAME_LENGTH = 100;
+const MAX_USERNAME_LENGTH = 60;
+const MAX_ADDON_NAME_LENGTH = 200;
+const MAX_LIST_RESULTS = 100;
+
+function corsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+}
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...corsHeaders() },
+  });
+}
+
+function generateCode() {
+  const bytes = new Uint8Array(CODE_LENGTH);
+  crypto.getRandomValues(bytes);
+  let code = "";
+  for (let i = 0; i < CODE_LENGTH; i++) {
+    code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+function validatePack(body) {
+  if (typeof body !== "object" || body === null) {
+    return "body must be a JSON object";
+  }
+  const { pack_name, username, addons } = body;
+
+  if (typeof pack_name !== "string" || pack_name.length < 1 || pack_name.length > MAX_NAME_LENGTH) {
+    return `pack_name must be a string of 1-${MAX_NAME_LENGTH} characters`;
+  }
+  if (typeof username !== "string" || username.length < 1 || username.length > MAX_USERNAME_LENGTH) {
+    return `username must be a string of 1-${MAX_USERNAME_LENGTH} characters`;
+  }
+  if (!Array.isArray(addons) || addons.length < 1 || addons.length > MAX_ADDONS) {
+    return `addons must be an array of 1-${MAX_ADDONS} items`;
+  }
+  for (const addon of addons) {
+    if (
+      typeof addon !== "object" ||
+      addon === null ||
+      !Number.isInteger(addon.id) ||
+      addon.id <= 0 ||
+      typeof addon.name !== "string" ||
+      addon.name.length < 1 ||
+      addon.name.length > MAX_ADDON_NAME_LENGTH
+    ) {
+      return "each addon must be {id: positive integer, name: string}";
+    }
+  }
+  return null;
+}
+
+async function handleCreate(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "invalid JSON body" }, 400);
+  }
+
+  const error = validatePack(body);
+  if (error) {
+    return jsonResponse({ error }, 400);
+  }
+
+  const { pack_name, username, addons } = body;
+  const createdAt = new Date().toISOString();
+
+  // Retry on the astronomically unlikely chance of a code collision.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateCode();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO packs (code, pack_name, username, addons, created_at) VALUES (?, ?, ?, ?, ?)"
+      )
+        .bind(code, pack_name, username, JSON.stringify(addons), createdAt)
+        .run();
+      return jsonResponse({ code, pack_name, username, addons, created_at: createdAt }, 201);
+    } catch (err) {
+      if (!String(err).includes("UNIQUE")) {
+        return jsonResponse({ error: "failed to save pack" }, 500);
+      }
+      // collision - loop and try another code
+    }
+  }
+  return jsonResponse({ error: "failed to generate a unique code, try again" }, 500);
+}
+
+function isValidCode(code) {
+  if (code.length !== CODE_LENGTH) {
+    return false;
+  }
+  for (const ch of code) {
+    if (!CODE_ALPHABET.includes(ch)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function handleGet(code, env) {
+  if (!isValidCode(code)) {
+    return jsonResponse({ error: "pack not found" }, 404);
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT code, pack_name, username, addons, created_at FROM packs WHERE code = ?"
+  )
+    .bind(code)
+    .first();
+
+  if (!row) {
+    return jsonResponse({ error: "pack not found" }, 404);
+  }
+
+  return jsonResponse({
+    code: row.code,
+    pack_name: row.pack_name,
+    username: row.username,
+    addons: JSON.parse(row.addons),
+    created_at: row.created_at,
+  });
+}
+
+async function handleListByUsername(username, env) {
+  if (!username || username.length > MAX_USERNAME_LENGTH) {
+    return jsonResponse({ username, packs: [] });
+  }
+
+  const { results } = await env.DB.prepare(
+    "SELECT code, pack_name, addons, created_at FROM packs WHERE LOWER(username) = LOWER(?) ORDER BY created_at DESC LIMIT ?"
+  )
+    .bind(username, MAX_LIST_RESULTS)
+    .all();
+
+  return jsonResponse({
+    username,
+    packs: results.map((row) => ({
+      code: row.code,
+      pack_name: row.pack_name,
+      addon_count: JSON.parse(row.addons).length,
+      created_at: row.created_at,
+    })),
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders() });
+    }
+
+    const listMatch = url.pathname.match(/^\/users\/([^/]+)\/packs$/);
+    if (request.method === "GET" && listMatch) {
+      return handleListByUsername(decodeURIComponent(listMatch[1]), env);
+    }
+
+    if (request.headers.get("User-Agent") !== REQUIRED_USER_AGENT) {
+      return jsonResponse({ error: "not found" }, 404);
+    }
+
+    if (request.method === "POST" && url.pathname === "/packs") {
+      return handleCreate(request, env);
+    }
+
+    const getMatch = url.pathname.match(/^\/packs\/([A-Z0-9]+)$/i);
+    if (request.method === "GET" && getMatch) {
+      return handleGet(getMatch[1].toUpperCase(), env);
+    }
+
+    return jsonResponse({ error: "not found" }, 404);
+  },
+};

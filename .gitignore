@@ -3,3 +3,6 @@ add-on-ids
 .DS_Store
 __pycache__/
 *.ankiaddon
+
+backend/node_modules/
+backend/.wrangler/

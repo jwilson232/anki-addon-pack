@@ -1,0 +1,8 @@
+name = "anki-addon-pack"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "anki-addon-pack"
+database_id = "a0efb8cb-c1f8-4c9b-8402-0b5b1b274523"
