@@ -1,3 +1,9 @@
+import base64
+import json
+import os
+import urllib.error
+import urllib.request
+
 from aqt import mw
 from aqt.addons import DownloadError, InstallError, download_addons
 from aqt.qt import (
@@ -10,7 +16,36 @@ from aqt.qt import (
     QVBoxLayout,
     qconnect,
 )
-from aqt.utils import showInfo, showWarning, tooltip
+from aqt.utils import askUser, showInfo, showWarning, tooltip
+
+_ENV_PATH = os.path.join(os.path.dirname(__file__), ".env")
+
+
+def _read_env():
+    env = {}
+    try:
+        with open(_ENV_PATH, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                env[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return env
+
+
+def _backend_url():
+    # Stored base64-encoded, not as a plain URL - not a real secret, just
+    # avoids it being glanceable/grep-able if someone opens .env directly.
+    encoded = _read_env().get("BACKEND_URL_B64", "").strip()
+    if not encoded:
+        return ""
+    try:
+        return base64.b64decode(encoded).decode("utf-8").strip().rstrip("/")
+    except (ValueError, UnicodeDecodeError):
+        return ""
 
 
 def _parse_ids(text):
@@ -60,6 +95,64 @@ def _install_from_pasted_ids():
         return
 
     download_addons(parent=mw, mgr=mw.addonManager, ids=ids, on_done=_on_done)
+
+
+def _fetch_pack(code, backend_url):
+    # Cloudflare's edge security blocks the default Python-urllib User-Agent
+    # outright (403, error 1010) before the request reaches the Worker.
+    req = urllib.request.Request(
+        f"{backend_url}/packs/{code}",
+        headers={"User-Agent": "anki-addon-pack"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read())
+
+
+def _confirm_and_install_pack(pack):
+    addons = pack.get("addons") or []
+    if not addons:
+        showWarning("This pack contains no add-ons.")
+        return
+
+    names = "\n".join(f"- {addon['name']} ({addon['id']})" for addon in addons)
+    message = (
+        f"Install pack \"{pack.get('pack_name', '')}\" "
+        f"by {pack.get('username', '')}?\n\nThis will install:\n{names}"
+    )
+    if not askUser(message, parent=mw, title="Addon Pack"):
+        return
+
+    ids = [addon["id"] for addon in addons]
+    download_addons(parent=mw, mgr=mw.addonManager, ids=ids, on_done=_on_done)
+
+
+def _install_from_remote_code():
+    backend_url = _backend_url()
+    if not backend_url:
+        showWarning("No backend URL configured (.env is missing BACKEND_URL).")
+        return
+
+    code, ok = QInputDialog.getText(mw, "Addon Pack", "Pack code:")
+    if not ok or not code.strip():
+        return
+    code = code.strip()
+
+    def on_fetched(future):
+        try:
+            pack = future.result()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                showWarning(f"No pack found for code {code!r}.")
+            else:
+                showWarning(f"Failed to fetch pack: {exc}")
+            return
+        except Exception as exc:
+            showWarning(f"Failed to fetch pack: {exc}")
+            return
+
+        _confirm_and_install_pack(pack)
+
+    mw.taskman.run_in_background(lambda: _fetch_pack(code, backend_url), on_fetched)
 
 
 def _installed_ankiweb_addons():
@@ -127,3 +220,7 @@ _menu.addAction(_copy_action)
 _install_action = QAction("Install from IDs", mw)
 qconnect(_install_action.triggered, _install_from_pasted_ids)
 _menu.addAction(_install_action)
+
+_install_code_action = QAction("Install from Pack Code", mw)
+qconnect(_install_code_action.triggered, _install_from_remote_code)
+_menu.addAction(_install_code_action)

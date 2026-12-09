@@ -1,2 +1,5 @@
 add-on-ids
 .env
+.DS_Store
+__pycache__/
+*.ankiaddon
