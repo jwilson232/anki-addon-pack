@@ -1,9 +1,18 @@
+// anki-addon-pack backend worker.
+//
+// Packs are immutable, anonymous snapshots: POST creates one, GET reads
+// one. There is no update or delete route on purpose - a new pack is a
+// new code, so a leaked/shared code can never be used to tamper with
+// anyone else's data.
+
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // no 0/O/1/I/L
 const CODE_LENGTH = 10;
+// Not a secret - the add-on's own source sends this. Just filters out
+// generic bots/scrapers hitting the endpoint blind; doesn't stop anyone
+// who deliberately reads the source and replicates it.
 const REQUIRED_USER_AGENT = "anki-addon-pack";
 const MAX_ADDONS = 300;
 const MAX_NAME_LENGTH = 100;
-const MAX_USERNAME_LENGTH = 60;
 const MAX_ADDON_NAME_LENGTH = 200;
 const MAX_LIST_RESULTS = 100;
 
@@ -36,13 +45,10 @@ function validatePack(body) {
   if (typeof body !== "object" || body === null) {
     return "body must be a JSON object";
   }
-  const { pack_name, username, addons } = body;
+  const { pack_name, addons } = body;
 
   if (typeof pack_name !== "string" || pack_name.length < 1 || pack_name.length > MAX_NAME_LENGTH) {
     return `pack_name must be a string of 1-${MAX_NAME_LENGTH} characters`;
-  }
-  if (typeof username !== "string" || username.length < 1 || username.length > MAX_USERNAME_LENGTH) {
-    return `username must be a string of 1-${MAX_USERNAME_LENGTH} characters`;
   }
   if (!Array.isArray(addons) || addons.length < 1 || addons.length > MAX_ADDONS) {
     return `addons must be an array of 1-${MAX_ADDONS} items`;
@@ -76,7 +82,7 @@ async function handleCreate(request, env) {
     return jsonResponse({ error }, 400);
   }
 
-  const { pack_name, username, addons } = body;
+  const { pack_name, addons } = body;
   const createdAt = new Date().toISOString();
 
   // Retry on the astronomically unlikely chance of a code collision.
@@ -84,11 +90,11 @@ async function handleCreate(request, env) {
     const code = generateCode();
     try {
       await env.DB.prepare(
-        "INSERT INTO packs (code, pack_name, username, addons, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO packs (code, pack_name, addons, created_at) VALUES (?, ?, ?, ?)"
       )
-        .bind(code, pack_name, username, JSON.stringify(addons), createdAt)
+        .bind(code, pack_name, JSON.stringify(addons), createdAt)
         .run();
-      return jsonResponse({ code, pack_name, username, addons, created_at: createdAt }, 201);
+      return jsonResponse({ code, pack_name, addons, created_at: createdAt }, 201);
     } catch (err) {
       if (!String(err).includes("UNIQUE")) {
         return jsonResponse({ error: "failed to save pack" }, 500);
@@ -117,7 +123,7 @@ async function handleGet(code, env) {
   }
 
   const row = await env.DB.prepare(
-    "SELECT code, pack_name, username, addons, created_at FROM packs WHERE code = ?"
+    "SELECT code, pack_name, addons, created_at FROM packs WHERE code = ?"
   )
     .bind(code)
     .first();
@@ -129,25 +135,19 @@ async function handleGet(code, env) {
   return jsonResponse({
     code: row.code,
     pack_name: row.pack_name,
-    username: row.username,
     addons: JSON.parse(row.addons),
     created_at: row.created_at,
   });
 }
 
-async function handleListByUsername(username, env) {
-  if (!username || username.length > MAX_USERNAME_LENGTH) {
-    return jsonResponse({ username, packs: [] });
-  }
-
+async function handleListAll(env) {
   const { results } = await env.DB.prepare(
-    "SELECT code, pack_name, addons, created_at FROM packs WHERE LOWER(username) = LOWER(?) ORDER BY created_at DESC LIMIT ?"
+    "SELECT code, pack_name, addons, created_at FROM packs ORDER BY created_at DESC LIMIT ?"
   )
-    .bind(username, MAX_LIST_RESULTS)
+    .bind(MAX_LIST_RESULTS)
     .all();
 
   return jsonResponse({
-    username,
     packs: results.map((row) => ({
       code: row.code,
       pack_name: row.pack_name,
@@ -165,22 +165,24 @@ export default {
       return new Response(null, { headers: corsHeaders() });
     }
 
-    const listMatch = url.pathname.match(/^\/users\/([^/]+)\/packs$/);
-    if (request.method === "GET" && listMatch) {
-      return handleListByUsername(decodeURIComponent(listMatch[1]), env);
+    // Reads are public - a pack's contents aren't sensitive, and a
+    // website needs to fetch these from a plain browser.
+    if (request.method === "GET" && url.pathname === "/packs") {
+      return handleListAll(env);
     }
 
+    const getMatch = url.pathname.match(/^\/packs\/([A-Z0-9]+)$/i);
+    if (request.method === "GET" && getMatch) {
+      return handleGet(getMatch[1].toUpperCase(), env);
+    }
+
+    // Writes are Anki-client-only, to filter generic bots/scrapers.
     if (request.headers.get("User-Agent") !== REQUIRED_USER_AGENT) {
       return jsonResponse({ error: "not found" }, 404);
     }
 
     if (request.method === "POST" && url.pathname === "/packs") {
       return handleCreate(request, env);
-    }
-
-    const getMatch = url.pathname.match(/^\/packs\/([A-Z0-9]+)$/i);
-    if (request.method === "GET" && getMatch) {
-      return handleGet(getMatch[1].toUpperCase(), env);
     }
 
     return jsonResponse({ error: "not found" }, 404);
