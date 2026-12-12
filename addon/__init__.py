@@ -239,6 +239,12 @@ def _share_installed_addons():
     def on_created(future):
         try:
             pack = future.result()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                showWarning("Rate limit exceeded, try again later.")
+            else:
+                showWarning(f"Failed to create pack: {exc}")
+            return
         except Exception as exc:
             showWarning(f"Failed to create pack: {exc}")
             return

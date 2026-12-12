@@ -15,6 +15,7 @@ const MAX_ADDONS = 300;
 const MAX_NAME_LENGTH = 100;
 const MAX_ADDON_NAME_LENGTH = 200;
 const MAX_LIST_RESULTS = 100;
+const MAX_CREATES_PER_IP_PER_DAY = 20;
 
 function corsHeaders() {
   return {
@@ -69,6 +70,21 @@ function validatePack(body) {
   return null;
 }
 
+async function isRateLimited(env, ip) {
+  if (!ip) {
+    // No CF-Connecting-IP header means this isn't really coming through
+    // Cloudflare's edge - fail closed rather than let it bypass the limit.
+    return true;
+  }
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) as count FROM packs WHERE creator_ip = ? AND created_at > ?"
+  )
+    .bind(ip, since)
+    .first();
+  return (row?.count ?? 0) >= MAX_CREATES_PER_IP_PER_DAY;
+}
+
 async function handleCreate(request, env) {
   let body;
   try {
@@ -82,6 +98,11 @@ async function handleCreate(request, env) {
     return jsonResponse({ error }, 400);
   }
 
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  if (await isRateLimited(env, ip)) {
+    return jsonResponse({ error: "rate limit exceeded, try again later" }, 429);
+  }
+
   const { pack_name, addons } = body;
   const createdAt = new Date().toISOString();
 
@@ -90,9 +111,9 @@ async function handleCreate(request, env) {
     const code = generateCode();
     try {
       await env.DB.prepare(
-        "INSERT INTO packs (code, pack_name, addons, created_at) VALUES (?, ?, ?, ?)"
+        "INSERT INTO packs (code, pack_name, addons, created_at, creator_ip) VALUES (?, ?, ?, ?, ?)"
       )
-        .bind(code, pack_name, JSON.stringify(addons), createdAt)
+        .bind(code, pack_name, JSON.stringify(addons), createdAt, ip)
         .run();
       return jsonResponse({ code, pack_name, addons, created_at: createdAt }, 201);
     } catch (err) {
