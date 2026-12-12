@@ -77,15 +77,6 @@ def _website_url():
     return _read_env().get("WEBSITE_URL", "").strip().rstrip("/")
 
 
-def _parse_ids(text):
-    ids = []
-    for token in text.replace(",", " ").split():
-        if not token.isdigit():
-            raise ValueError(f"not a valid id: {token!r}")
-        ids.append(int(token))
-    return ids
-
-
 def _on_done(log):
     installed = []
     failed = []
@@ -108,22 +99,6 @@ def _on_done(log):
         lines.append("\nDownload complete. Please restart Anki to apply changes.")
 
     showInfo("\n".join(lines))
-
-
-def _install_from_pasted_ids():
-    text, ok = QInputDialog.getMultiLineText(
-        mw, "Addon Pack", "AnkiWeb add-on ids (space or comma separated):"
-    )
-    if not ok or not text.strip():
-        return
-
-    try:
-        ids = _parse_ids(text)
-    except ValueError as exc:
-        showWarning(str(exc))
-        return
-
-    download_addons(parent=mw, mgr=mw.addonManager, ids=ids, on_done=_on_done)
 
 
 def _fetch_pack(code, backend_url):
@@ -307,10 +282,6 @@ mw.form.menuTools.addMenu(_menu)
 _share_action = QAction("Share Installed Add-ons", mw)
 qconnect(_share_action.triggered, _share_installed_addons)
 _menu.addAction(_share_action)
-
-_install_action = QAction("Install from IDs", mw)
-qconnect(_install_action.triggered, _install_from_pasted_ids)
-_menu.addAction(_install_action)
 
 _install_code_action = QAction("Install from Pack Code", mw)
 qconnect(_install_code_action.triggered, _install_from_remote_code)
