@@ -22,6 +22,17 @@
   a { color: inherit; }
   .meta { opacity: 0.7; font-size: 0.9rem; }
   #error { color: #c0392b; }
+  .copy-btn {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 0.1rem 0.5rem;
+    margin-left: 0.4rem;
+    cursor: pointer;
+    border: 1px solid light-dark(#ccc, #555);
+    border-radius: 4px;
+    background: none;
+    color: inherit;
+  }
 </style>
 </head>
 <body>
@@ -75,9 +86,21 @@ async function showPack(code) {
       <p class="meta">
         ${new Date(pack.created_at).toLocaleDateString()}
         &middot; code <code>${escapeHtml(pack.code)}</code>
+        <button class="copy-btn" type="button">Copy code</button>
       </p>
       <ul>${addons}</ul>
     `;
+
+    const copyBtn = content.querySelector(".copy-btn");
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(pack.code);
+        copyBtn.textContent = "Copied!";
+      } catch {
+        copyBtn.textContent = "Failed to copy";
+      }
+      setTimeout(() => { copyBtn.textContent = "Copy code"; }, 1500);
+    });
   } catch {
     content.innerHTML = `<p id="error">Failed to load pack.</p>`;
   }
