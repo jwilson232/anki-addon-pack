@@ -3,6 +3,8 @@
 Anki add-on to share a set of installed AnkiWeb add-ons as a short code,
 and install that set on another PC from the code.
 
+[Available on AnkiWeb](https://ankiweb.net/shared/info/1230544883).
+
 Tools > Addon Pack:
 - Share Installed Add-ons - sends your selected installed add-ons to the
   backend, which creates a pack and returns a short code (copied to the
