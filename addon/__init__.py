@@ -18,7 +18,7 @@ from aqt.qt import (
     QVBoxLayout,
     qconnect,
 )
-from aqt.utils import askUser, showInfo, showText, showWarning, tooltip
+from aqt.utils import askUser, showInfo, showText, showWarning
 
 _ENV_PATH = os.path.join(os.path.dirname(__file__), ".env")
 _HISTORY_PATH = os.path.join(os.path.dirname(__file__), "pack_history.json")
@@ -137,6 +137,20 @@ def _fetch_pack(code, backend_url):
         return json.loads(resp.read())
 
 
+def _create_pack(pack_name, addons, backend_url):
+    req = urllib.request.Request(
+        f"{backend_url}/packs",
+        data=json.dumps({"pack_name": pack_name, "addons": addons}).encode("utf-8"),
+        headers={
+            "User-Agent": "anki-addon-pack",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read())
+
+
 def _confirm_and_install_pack(pack):
     addons = pack.get("addons") or []
     if not addons:
@@ -191,10 +205,15 @@ def _installed_ankiweb_addons():
     return addons
 
 
-def _copy_installed_ids():
+def _share_installed_addons():
     addons = _installed_ankiweb_addons()
     if not addons:
         showInfo("No AnkiWeb add-ons installed.")
+        return
+
+    backend_url = _backend_url()
+    if not backend_url:
+        showWarning("No backend URL configured (.env is missing BACKEND_URL).")
         return
 
     dialog = QDialog(mw)
@@ -210,10 +229,10 @@ def _copy_installed_ids():
         checkbox = QCheckBox(f"{name} ({id_})")
         checkbox.setChecked(True)
         layout.addWidget(checkbox)
-        checkboxes.append((checkbox, id_))
+        checkboxes.append((checkbox, id_, name))
 
     def _set_all(checked):
-        for checkbox, _id in checkboxes:
+        for checkbox, _id, _name in checkboxes:
             checkbox.setChecked(checked)
 
     qconnect(select_all.toggled, _set_all)
@@ -228,13 +247,35 @@ def _copy_installed_ids():
     if not dialog.exec():
         return
 
-    selected_ids = [id_ for checkbox, id_ in checkboxes if checkbox.isChecked()]
-    if not selected_ids:
+    selected = [
+        {"id": id_, "name": name}
+        for checkbox, id_, name in checkboxes
+        if checkbox.isChecked()
+    ]
+    if not selected:
         showInfo("Nothing selected.")
         return
 
-    mw.app.clipboard().setText(", ".join(str(id_) for id_ in selected_ids))
-    tooltip(f"Copied {len(selected_ids)} add on id(s) to clipboard.")
+    pack_name, ok = QInputDialog.getText(mw, "Addon Pack", "Pack name:")
+    if not ok or not pack_name.strip():
+        return
+    pack_name = pack_name.strip()
+
+    def on_created(future):
+        try:
+            pack = future.result()
+        except Exception as exc:
+            showWarning(f"Failed to create pack: {exc}")
+            return
+
+        code = pack.get("code", "")
+        _record_history(code, pack.get("pack_name", pack_name), "created")
+        mw.app.clipboard().setText(code)
+        showInfo(f"Pack created: {code}\n\n(copied to clipboard)")
+
+    mw.taskman.run_in_background(
+        lambda: _create_pack(pack_name, selected, backend_url), on_created
+    )
 
 
 def _show_history():
@@ -263,9 +304,9 @@ def _show_history():
 _menu = QMenu("Addon Pack", mw)
 mw.form.menuTools.addMenu(_menu)
 
-_copy_action = QAction("Copy Installed IDs", mw)
-qconnect(_copy_action.triggered, _copy_installed_ids)
-_menu.addAction(_copy_action)
+_share_action = QAction("Share Installed Add-ons", mw)
+qconnect(_share_action.triggered, _share_installed_addons)
+_menu.addAction(_share_action)
 
 _install_action = QAction("Install from IDs", mw)
 qconnect(_install_action.triggered, _install_from_pasted_ids)

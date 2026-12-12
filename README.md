@@ -4,8 +4,9 @@ Anki add-on to share a set of installed AnkiWeb add-ons as a short code,
 and install that set on another PC from the code.
 
 Tools > Addon Pack:
-- Copy Installed IDs - copies your installed add-ons' AnkiWeb ids to the
-  clipboard
+- Share Installed Add-ons - sends your selected installed add-ons to the
+  backend, which creates a pack and returns a short code (copied to the
+  clipboard)
 - Install from IDs - installs add-ons from a pasted list of ids
 - Install from Pack Code - fetches a pack by its code from the backend
   and installs its add-ons
